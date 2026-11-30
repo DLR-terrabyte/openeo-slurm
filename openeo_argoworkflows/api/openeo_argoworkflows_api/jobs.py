@@ -273,14 +273,21 @@ class ArgoJobsRegister(JobsRegister):
         
         try:
             cancel_job(job.workflowname, user._access_token)
-        except NotFound:
+        except (requests.RequestException, ValueError):
             logger.warning(f"Could not stop workflow {job.workflowname} for job {job.job_id}.")
-        
-        job.status = "created"
+            raise HTTPException(
+                status_code=502, detail="The job could not be canceled in Slurm."
+            )
+
+        job.status = Status.canceled
         engine.modify(modify_object=job)
         return Response(
             status_code=204, content="Process the job has been successfully canceled."
         )
+
+    # openeo-fastapi routes DELETE /jobs/{job_id}/results to JobsRegister.cancel_job.
+    # Without this alias the base class answers 501 and stop_job is never called.
+    cancel_job = stop_job
 
 
     def logs(

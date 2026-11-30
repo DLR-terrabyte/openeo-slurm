@@ -47,4 +47,8 @@ def test_run_sync_job(a_mock_user, a_mock_job, mock_links, mock_settings):
     )
 
     assert resp.status_code == 502
-    
+
+
+def test_cancel_job_routes_to_stop_job():
+    # openeo-fastapi binds DELETE /jobs/{job_id}/results to cancel_job.
+    assert ArgoJobsRegister.cancel_job is ArgoJobsRegister.stop_job
