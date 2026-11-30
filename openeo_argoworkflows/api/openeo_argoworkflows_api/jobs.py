@@ -20,7 +20,7 @@ from typing import Union
 from urllib.parse import urljoin
 
 from openeo_fastapi.api.types import Status, Error
-from openeo_fastapi.api.models import JobsGetLogsResponse, JobsRequest
+from openeo_fastapi.api.models import BatchJob, JobsGetLogsResponse, JobsRequest
 from openeo_fastapi.client.psql import engine
 from openeo_fastapi.client.jobs import JobsRegister
 from openeo_fastapi.client.auth import Authenticator, User
@@ -29,6 +29,14 @@ from openeo_argoworkflows_api.auth import ExtendedAuthenticator
 from openeo_argoworkflows_api.settings import ExtendedAppSettings
 from openeo_argoworkflows_api.psql.models import ArgoJob
 from openeo_argoworkflows_api.tasks import submit_job, cancel_job
+
+
+def owned_job(job_id, user):
+    """Return the job if it belongs to the user. Other users' jobs answer 404, like missing ones."""
+    job = engine.get(get_model=ArgoJob, primary_key=job_id)
+    if not job or job.user_id != user.user_id:
+        raise HTTPException(404, "Job not found.")
+    return job
 
 
 fs = fsspec.filesystem(protocol="file")
@@ -189,15 +197,9 @@ class ArgoJobsRegister(JobsRegister):
     def start_job(
         self, job_id: uuid.UUID, user: User = Depends(Authenticator.validate)
     ):
-        
-        job = engine.get(get_model=ArgoJob, primary_key=job_id)
 
-        if not job:
-            raise HTTPException(
-                    status_code=404,
-                    detail="Job was not found for this ID",
-                )
-        
+        job = owned_job(job_id, user)
+
         if (job.status == Status.queued) or (job.status == Status.running):
                 raise HTTPException(
                     status_code=400,
@@ -237,14 +239,27 @@ class ArgoJobsRegister(JobsRegister):
             status_code=500,
             detail="The workflow server could not run the job at this time. Please try again later.",
         )
-        
+
+    def get_job(self, job_id: uuid.UUID, user: User = Depends(Authenticator.validate)):
+        """Job metadata, only for the owner. The openeo-fastapi default does not check the owner."""
+        job = owned_job(job_id, user)
+        return BatchJob(id=job.job_id.__str__(), **job.dict())
+
+    def update_job(
+        self,
+        job_id: uuid.UUID,
+        body: JobsRequest,
+        user: User = Depends(Authenticator.validate),
+    ):
+        """Update the job, only for the owner. The openeo-fastapi default does not check the owner."""
+        owned_job(job_id, user)
+        return super().update_job(job_id, body, user)
+
     def delete_job(
         self, job_id: uuid.UUID, user: User = Depends(Authenticator.validate)
     ):
 
-        job = engine.get(get_model=ArgoJob, primary_key=job_id)
-        if not job:
-            raise HTTPException(404, "Job not found.")
+        job = owned_job(job_id, user)
 
         # cancel Slurm Job if queued or running
         if (job.status == Status.queued) or (job.status == Status.running):
@@ -261,9 +276,7 @@ class ArgoJobsRegister(JobsRegister):
     def stop_job(
         self, job_id: uuid.UUID, user: User = Depends(Authenticator.validate)
     ):
-        job = engine.get(get_model=ArgoJob, primary_key=job_id)
-        if not job:
-            raise HTTPException(404, "Job not found.")
+        job = owned_job(job_id, user)
 
         if (job.status != Status.queued) and (job.status != Status.running):
             raise HTTPException(
@@ -285,13 +298,11 @@ class ArgoJobsRegister(JobsRegister):
 
     def logs(
         self,
-        job_id: uuid.UUID
+        job_id: uuid.UUID,
+        user: User = Depends(Authenticator.validate),
     ):
-        
-        job = engine.get(get_model=ArgoJob, primary_key=job_id)
 
-        if not job:
-            raise HTTPException(404, "Job not found.")
+        job = owned_job(job_id, user)
 
         if not job.workflowname:
             raise HTTPException(404, "No Job run found for this Job.")
@@ -390,7 +401,7 @@ class ArgoJobsRegister(JobsRegister):
 
         """
 
-        job = engine.get(get_model=ArgoJob, primary_key=job_id)
+        job = owned_job(job_id, user)
 
         #wspace = UserWorkspace(
         #    root_dir=self.settings.OPENEO_WORKSPACE_ROOT, user_id=str(user.user_id), job_id=str(job.job_id)
