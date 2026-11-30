@@ -14,12 +14,16 @@ from openeo_argoworkflows_api.settings import ExtendedAppSettings
 settings = ExtendedAppSettings()
 
 def get_service_token(client_id, client_secret):
+    # Fall back to the main client if no separate client (e.g. CLIENT_ID_STATUS) is configured.
+    if not client_id:
+        client_id = os.getenv('CLIENT_ID')
+        client_secret = os.getenv('CLIENT_SECRET')
     token_response2 = requests.post(
       os.getenv('OIDC_URL') + "protocol/openid-connect/token",
       headers={"Content-Type": "application/x-www-form-urlencoded"},
       data={
-        "client_id": os.getenv('CLIENT_ID'),
-        "client_secret": os.getenv('CLIENT_SECRET'),
+        "client_id": client_id,
+        "client_secret": client_secret,
         "grant_type": "client_credentials",
         "scope": "slurmrest",
      },
